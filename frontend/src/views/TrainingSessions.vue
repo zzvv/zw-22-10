@@ -5,6 +5,7 @@
       <el-select v-model="filterOrder" placeholder="订单筛选" clearable filterable style="width: 220px; margin-left: 12px;">
         <el-option v-for="o in orders" :key="o.id" :label="o.pet?.name + ' - ' + o.course?.name" :value="o.id" />
       </el-select>
+      <el-checkbox v-model="showActiveOnly" style="margin-left: 12px;">仅显示活跃订单课时</el-checkbox>
     </div>
     <el-table :data="filteredList" size="small" border>
       <el-table-column prop="order.pet.name" label="宠物" width="100" />
@@ -18,7 +19,7 @@
       <el-table-column prop="effect" label="效果" />
       <el-table-column prop="status" label="状态" width="90">
         <template #default="{ row }">
-          <el-tag :type="row.status === 'completed' ? 'success' : 'primary'" size="small">{{ row.status === 'completed' ? '已完成' : '待上' }}</el-tag>
+          <el-tag :type="sessionStatusType(row.status)" size="small">{{ sessionStatusLabel(row.status) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="140">
@@ -33,7 +34,7 @@
       <el-form :model="form" label-width="90px">
         <el-form-item label="订单">
           <el-select v-model="form.order_id" filterable style="width: 100%">
-            <el-option v-for="o in orders" :key="o.id" :label="o.pet?.name + ' - ' + o.course?.name" :value="o.id" />
+            <el-option v-for="o in activeOrders" :key="o.id" :label="o.pet?.name + ' - ' + o.course?.name" :value="o.id" />
           </el-select>
         </el-form-item>
         <el-form-item label="教练">
@@ -51,6 +52,7 @@
           <el-select v-model="form.status" style="width: 100%">
             <el-option label="待上" value="scheduled" />
             <el-option label="已完成" value="completed" />
+            <el-option label="已取消" value="cancelled" />
           </el-select>
         </el-form-item>
       </el-form>
@@ -73,14 +75,38 @@ const list = ref([])
 const orders = ref([])
 const staff = ref([])
 const filterOrder = ref('')
+const showActiveOnly = ref(true)
 const dialogVisible = ref(false)
 const form = ref({})
 
+const SESSION_STATUS_MAP = {
+  scheduled: { label: '待上', type: 'primary' },
+  completed: { label: '已完成', type: 'success' },
+  cancelled: { label: '已取消', type: 'info' }
+}
+
 const trainers = computed(() => staff.value.filter(s => s.role === 'trainer'))
+const activeOrders = computed(() => orders.value.filter(o => o.status === 'active'))
+
 const filteredList = computed(() => {
-  if (!filterOrder.value) return list.value
-  return list.value.filter(s => s.order_id === filterOrder.value)
+  let result = list.value
+  if (filterOrder.value) {
+    result = result.filter(s => s.order_id === filterOrder.value)
+  }
+  if (showActiveOnly.value) {
+    const activeOrderIds = new Set(activeOrders.value.map(o => o.id))
+    result = result.filter(s => activeOrderIds.has(s.order_id))
+  }
+  return result
 })
+
+function sessionStatusLabel(status) {
+  return SESSION_STATUS_MAP[status]?.label || status
+}
+
+function sessionStatusType(status) {
+  return SESSION_STATUS_MAP[status]?.type || 'info'
+}
 
 function fmtDate(d) {
   if (!d) return '-'
@@ -119,5 +145,5 @@ onMounted(load)
 </script>
 
 <style scoped>
-.toolbar { margin-bottom: 12px; }
+.toolbar { margin-bottom: 12px; display: flex; align-items: center; }
 </style>

@@ -199,6 +199,7 @@ class TrainingOrderOut(BaseModel):
     trainer_id: int
     total_sessions: int
     used_sessions: int
+    remaining_sessions: int = 0
     amount: Decimal
     status: str
     created_at: datetime
@@ -214,6 +215,11 @@ class TrainingOrderCreate(BaseModel):
     trainer_id: int
     total_sessions: int = 1
     amount: Decimal = Decimal("0")
+
+class TrainingOrderStatusChange(BaseModel):
+    status: str
+    transfer_course_id: Optional[int] = None
+    transfer_trainer_id: Optional[int] = None
 
 class TrainingSessionOut(BaseModel):
     id: int

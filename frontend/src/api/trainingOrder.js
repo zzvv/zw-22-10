@@ -15,3 +15,7 @@ export function updateTrainingOrder(id, data) {
 export function deleteTrainingOrder(id) {
   return request.delete(`/training-orders/${id}`)
 }
+
+export function changeOrderStatus(id, data) {
+  return request.patch(`/training-orders/${id}/status`, data)
+}
