@@ -23,12 +23,24 @@
           <el-tag :type="statusTagType(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="240">
+      <el-table-column label="操作" width="260">
         <template #default="{ row }">
           <el-button size="small" text @click="openDialog(row)">编辑</el-button>
-          <el-button v-if="row.status === 'active'" size="small" text type="warning" @click="openStatusDialog(row, 'paused')">停课</el-button>
-          <el-button v-if="row.status === 'active' || row.status === 'paused'" size="small" text type="primary" @click="openStatusDialog(row, 'transferred')">转课</el-button>
-          <el-button v-if="row.status === 'active' || row.status === 'paused'" size="small" text type="danger" @click="openStatusDialog(row, 'refunded')">退款</el-button>
+          <el-button
+            v-if="row.status === 'active'"
+            size="small" text type="warning"
+            :disabled="!canManageOrder(row)"
+            @click="openStatusDialog(row, 'paused')">停课</el-button>
+          <el-button
+            v-if="row.status === 'active' || row.status === 'paused'"
+            size="small" text type="primary"
+            :disabled="!canManageOrder(row)"
+            @click="openStatusDialog(row, 'transferred')">转课</el-button>
+          <el-button
+            v-if="row.status === 'active' || row.status === 'paused'"
+            size="small" text type="danger"
+            :disabled="!canManageOrder(row)"
+            @click="openStatusDialog(row, 'refunded')">退款</el-button>
           <el-button v-if="row.status === 'paused'" size="small" text type="success" @click="doResume(row)">恢复</el-button>
           <el-button size="small" text type="danger" @click="remove(row.id)">删除</el-button>
         </template>
@@ -141,6 +153,13 @@ function statusTagType(status) {
   return STATUS_MAP[status]?.type || 'info'
 }
 
+function canManageOrder(row) {
+  if (!row) return false
+  const used = Number(row.used_sessions) || 0
+  const total = Number(row.total_sessions) || 0
+  return used > 0 && used < total
+}
+
 function onCourseChange(cid) {
   const c = courses.value.find(x => x.id === cid)
   if (c) {
@@ -173,6 +192,10 @@ async function submit() {
 }
 
 function openStatusDialog(row, action) {
+  if (!canManageOrder(row)) {
+    ElMessage.warning('只有已上课且未满总课时的订单才能执行此操作')
+    return
+  }
   statusAction.value = action
   statusTargetRow.value = row
   transferForm.value = { transfer_course_id: null, transfer_trainer_id: null }

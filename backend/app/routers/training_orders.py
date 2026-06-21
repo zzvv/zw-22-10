@@ -11,9 +11,37 @@ router = APIRouter()
 VALID_STATUSES = {'active', 'completed', 'paused', 'transferred', 'refunded'}
 TERMINAL_STATUSES = {'completed', 'transferred', 'refunded'}
 
-def _enrich_order(order):
+
+def _recalc_used_sessions(db: Session, order: TrainingOrder) -> int:
+    count = db.query(TrainingSession).filter(
+        TrainingSession.order_id == order.id,
+        TrainingSession.status != 'cancelled'
+    ).count()
+    order.used_sessions = count
+    return count
+
+
+def _enrich_order(db: Session, order: TrainingOrder) -> TrainingOrder:
+    _recalc_used_sessions(db, order)
     order.remaining_sessions = max(order.total_sessions - order.used_sessions, 0)
     return order
+
+
+def _check_not_finished(order: TrainingOrder) -> None:
+    if order.used_sessions <= 0:
+        raise HTTPException(status_code=400, detail="该订单尚未开始上课，不能执行此操作")
+    if order.used_sessions >= order.total_sessions:
+        raise HTTPException(status_code=400, detail="该订单课时已全部完成，不能执行此操作")
+
+
+def _cancel_pending_sessions(db: Session, order: TrainingOrder) -> None:
+    pending = db.query(TrainingSession).filter(
+        TrainingSession.order_id == order.id,
+        TrainingSession.status == 'scheduled'
+    ).all()
+    for s in pending:
+        s.status = 'cancelled'
+
 
 @router.get("", response_model=List[TrainingOrderOut])
 def list_orders(status: Optional[str] = None, pet_id: Optional[int] = None, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
@@ -22,8 +50,9 @@ def list_orders(status: Optional[str] = None, pet_id: Optional[int] = None, db: 
     if pet_id: q = q.filter(TrainingOrder.pet_id == pet_id)
     orders = q.order_by(TrainingOrder.created_at.desc()).all()
     for o in orders:
-        _enrich_order(o)
+        _enrich_order(db, o)
     return orders
+
 
 @router.post("", response_model=TrainingOrderOut)
 def create_order(data: TrainingOrderCreate, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
@@ -35,7 +64,8 @@ def create_order(data: TrainingOrderCreate, db: Session = Depends(get_db), curre
     if not trainer: raise HTTPException(status_code=404, detail="教练不存在")
     order = TrainingOrder(**data.dict(), total_sessions=course.session_count)
     db.add(order); db.commit(); db.refresh(order)
-    return _enrich_order(order)
+    return _enrich_order(db, order)
+
 
 @router.put("/{oid}", response_model=TrainingOrderOut)
 def update_order(oid: int, data: TrainingOrderCreate, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
@@ -43,7 +73,8 @@ def update_order(oid: int, data: TrainingOrderCreate, db: Session = Depends(get_
     if not o: raise HTTPException(status_code=404, detail="订单不存在")
     for k, v in data.dict().items(): setattr(o, k, v)
     db.commit(); db.refresh(o)
-    return _enrich_order(o)
+    return _enrich_order(db, o)
+
 
 @router.patch("/{oid}/status", response_model=TrainingOrderOut)
 def change_order_status(oid: int, data: TrainingOrderStatusChange, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
@@ -60,16 +91,16 @@ def change_order_status(oid: int, data: TrainingOrderStatusChange, db: Session =
     if o.status in TERMINAL_STATUSES:
         raise HTTPException(status_code=400, detail=f"订单状态为{o.status}，不可变更")
 
+    if new_status in ('paused', 'transferred', 'refunded'):
+        _recalc_used_sessions(db, o)
+        _check_not_finished(o)
+
     if new_status == 'paused':
         if o.status != 'active':
             raise HTTPException(status_code=400, detail="仅进行中订单可停课")
         o.status = 'paused'
-        pending = db.query(TrainingSession).filter(
-            TrainingSession.order_id == o.id,
-            TrainingSession.status == 'scheduled'
-        ).all()
-        for s in pending:
-            s.status = 'cancelled'
+        _cancel_pending_sessions(db, o)
+        _recalc_used_sessions(db, o)
 
     elif new_status == 'transferred':
         if o.status not in ('active', 'paused'):
@@ -83,14 +114,12 @@ def change_order_status(oid: int, data: TrainingOrderStatusChange, db: Session =
         if data.transfer_trainer_id:
             t = db.query(Staff).filter(Staff.id == data.transfer_trainer_id).first()
             if not t: raise HTTPException(status_code=404, detail="目标教练不存在")
-        o.status = 'transferred'
-        pending = db.query(TrainingSession).filter(
-            TrainingSession.order_id == o.id,
-            TrainingSession.status == 'scheduled'
-        ).all()
-        for s in pending:
-            s.status = 'cancelled'
+        _cancel_pending_sessions(db, o)
+        _recalc_used_sessions(db, o)
         remaining = max(o.total_sessions - o.used_sessions, 0)
+        if remaining <= 0:
+            raise HTTPException(status_code=400, detail="没有可转的剩余课时")
+        o.status = 'transferred'
         new_order = TrainingOrder(
             pet_id=o.pet_id,
             course_id=data.transfer_course_id,
@@ -106,12 +135,8 @@ def change_order_status(oid: int, data: TrainingOrderStatusChange, db: Session =
         if o.status not in ('active', 'paused'):
             raise HTTPException(status_code=400, detail="仅进行中或停课订单可退款")
         o.status = 'refunded'
-        pending = db.query(TrainingSession).filter(
-            TrainingSession.order_id == o.id,
-            TrainingSession.status == 'scheduled'
-        ).all()
-        for s in pending:
-            s.status = 'cancelled'
+        _cancel_pending_sessions(db, o)
+        _recalc_used_sessions(db, o)
 
     elif new_status == 'active':
         if o.status != 'paused':
@@ -124,7 +149,8 @@ def change_order_status(oid: int, data: TrainingOrderStatusChange, db: Session =
         o.status = 'completed'
 
     db.commit(); db.refresh(o)
-    return _enrich_order(o)
+    return _enrich_order(db, o)
+
 
 @router.delete("/{oid}")
 def delete_order(oid: int, db: Session = Depends(get_db), current_user=Depends(get_current_user)):
