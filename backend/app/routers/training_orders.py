@@ -15,7 +15,7 @@ TERMINAL_STATUSES = {'completed', 'transferred', 'refunded'}
 def _recalc_used_sessions(db: Session, order: TrainingOrder) -> int:
     count = db.query(TrainingSession).filter(
         TrainingSession.order_id == order.id,
-        TrainingSession.status != 'cancelled'
+        TrainingSession.status == 'completed'
     ).count()
     order.used_sessions = count
     return count

@@ -15,7 +15,7 @@ INACTIVE_ORDER_STATUSES = {'paused', 'transferred', 'refunded'}
 def _recalc_used_sessions(db: Session, order: TrainingOrder) -> int:
     count = db.query(TrainingSession).filter(
         TrainingSession.order_id == order.id,
-        TrainingSession.status != 'cancelled'
+        TrainingSession.status == 'completed'
     ).count()
     order.used_sessions = count
     if order.status not in INACTIVE_ORDER_STATUSES:
@@ -45,8 +45,6 @@ def create_session(data: TrainingSessionCreate, db: Session = Depends(get_db), c
     trainer = db.query(Staff).filter(Staff.id == data.trainer_id).first()
     if not trainer: raise HTTPException(status_code=404, detail="教练不存在")
     s = TrainingSession(**data.dict()); db.add(s)
-    db.flush()
-    _recalc_used_sessions(db, order)
     db.commit(); db.refresh(s); return s
 
 
